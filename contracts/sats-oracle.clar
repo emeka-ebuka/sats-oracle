@@ -204,3 +204,78 @@
     )
   )
 )
+
+;; READ-ONLY FUNCTIONS
+
+;; Get market information
+(define-read-only (get-market (market-id uint))
+  (map-get? markets market-id)
+)
+
+;; Get user prediction details
+(define-read-only (get-user-prediction (market-id uint) (user principal))
+  (map-get? user-predictions { market-id: market-id, user: user })
+)
+
+;; Get contract STX balance
+(define-read-only (get-contract-balance)
+  (stx-get-balance (as-contract tx-sender))
+)
+
+;; Get current market counter
+(define-read-only (get-market-count)
+  (var-get market-counter)
+)
+
+;; Get minimum stake requirement
+(define-read-only (get-minimum-stake)
+  (var-get minimum-stake)
+)
+
+;; Get platform fee percentage
+(define-read-only (get-fee-percentage)
+  (var-get fee-percentage)
+)
+
+;; Get oracle address
+(define-read-only (get-oracle-address)
+  (var-get oracle-address)
+)
+
+;; ADMINISTRATIVE FUNCTIONS
+
+;; Update oracle address for price resolution
+(define-public (set-oracle-address (new-address principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (ok (var-set oracle-address new-address))
+  )
+)
+
+;; Update minimum stake requirement
+(define-public (set-minimum-stake (new-minimum uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> new-minimum u0) ERR_INVALID_PARAMETER)
+    (ok (var-set minimum-stake new-minimum))
+  )
+)
+
+;; Update platform fee percentage
+(define-public (set-fee-percentage (new-fee uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (<= new-fee u100) ERR_INVALID_PARAMETER)
+    (ok (var-set fee-percentage new-fee))
+  )
+)
+
+;; Withdraw accumulated fees
+(define-public (withdraw-fees (amount uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (<= amount (stx-get-balance (as-contract tx-sender))) ERR_INSUFFICIENT_BALANCE)
+    (try! (as-contract (stx-transfer? amount (as-contract tx-sender) CONTRACT_OWNER)))
+    (ok amount)
+  )
+)
