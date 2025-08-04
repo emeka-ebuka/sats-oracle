@@ -56,3 +56,80 @@
     resolved: bool
   }
 )
+
+(define-map user-predictions
+  { market-id: uint, user: principal }
+  { prediction: (string-ascii 4), stake: uint, claimed: bool }
+)
+
+;; CORE PUBLIC FUNCTIONS
+
+;; Create a new prediction market
+(define-public (create-market (start-price uint) (start-block uint) (end-block uint))
+  (let
+    ((market-id (var-get market-counter)))
+    
+    ;; Validation checks
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> end-block start-block) ERR_INVALID_PARAMETER)
+    (asserts! (> start-price u0) ERR_INVALID_PARAMETER)
+    
+    ;; Create new market
+    (map-set markets market-id
+      {
+        start-price: start-price,
+        end-price: u0,
+        total-up-stake: u0,
+        total-down-stake: u0,
+        start-block: start-block,
+        end-block: end-block,
+        resolved: false
+      }
+    )
+    
+    ;; Increment counter and return market ID
+    (var-set market-counter (+ market-id u1))
+    (ok market-id)
+  )
+)
+
+;; Place a prediction on market direction
+(define-public (make-prediction (market-id uint) (prediction (string-ascii 4)) (stake uint))
+  (let
+    (
+      (market (unwrap! (map-get? markets market-id) ERR_NOT_FOUND))
+      (current-block block-height)
+    )
+    
+    ;; Validation checks
+    (asserts! (and (>= current-block (get start-block market)) 
+                   (< current-block (get end-block market))) ERR_MARKET_CLOSED)
+    (asserts! (or (is-eq prediction "up") (is-eq prediction "down")) ERR_INVALID_PREDICTION)
+    (asserts! (>= stake (var-get minimum-stake)) ERR_INVALID_PREDICTION)
+    (asserts! (<= stake (stx-get-balance tx-sender)) ERR_INSUFFICIENT_BALANCE)
+    
+    ;; Transfer stake to contract
+    (try! (stx-transfer? stake tx-sender (as-contract tx-sender)))
+    
+    ;; Record user prediction
+    (map-set user-predictions { market-id: market-id, user: tx-sender }
+      { prediction: prediction, stake: stake, claimed: false }
+    )
+    
+    ;; Update market totals
+    (map-set markets market-id
+      (merge market
+        {
+          total-up-stake: (if (is-eq prediction "up")
+                            (+ (get total-up-stake market) stake)
+                            (get total-up-stake market)),
+          total-down-stake: (if (is-eq prediction "down")
+                              (+ (get total-down-stake market) stake)
+                              (get total-down-stake market))
+        }
+      )
+    )
+    
+    (ok true)
+  )
+)
