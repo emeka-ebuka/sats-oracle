@@ -133,3 +133,74 @@
     (ok true)
   )
 )
+
+;; Resolve market with final Bitcoin price
+(define-public (resolve-market (market-id uint) (end-price uint))
+  (let
+    ((market (unwrap! (map-get? markets market-id) ERR_NOT_FOUND)))
+    
+    ;; Validation checks
+    (asserts! (is-eq tx-sender (var-get oracle-address)) ERR_OWNER_ONLY)
+    (asserts! (>= block-height (get end-block market)) ERR_MARKET_CLOSED)
+    (asserts! (not (get resolved market)) ERR_MARKET_CLOSED)
+    (asserts! (> end-price u0) ERR_INVALID_PARAMETER)
+    
+    ;; Mark market as resolved with final price
+    (map-set markets market-id
+      (merge market
+        {
+          end-price: end-price,
+          resolved: true
+        }
+      )
+    )
+    
+    (ok true)
+  )
+)
+
+;; Claim winnings for successful predictions
+(define-public (claim-winnings (market-id uint))
+  (let
+    (
+      (market (unwrap! (map-get? markets market-id) ERR_NOT_FOUND))
+      (prediction (unwrap! (map-get? user-predictions { market-id: market-id, user: tx-sender }) ERR_NOT_FOUND))
+    )
+    
+    ;; Validation checks
+    (asserts! (get resolved market) ERR_MARKET_CLOSED)
+    (asserts! (not (get claimed prediction)) ERR_ALREADY_CLAIMED)
+    
+    (let
+      (
+        (winning-prediction (if (> (get end-price market) (get start-price market)) "up" "down"))
+        (total-stake (+ (get total-up-stake market) (get total-down-stake market)))
+        (winning-stake (if (is-eq winning-prediction "up") 
+                         (get total-up-stake market) 
+                         (get total-down-stake market)))
+      )
+      
+      ;; Ensure user made winning prediction
+      (asserts! (is-eq (get prediction prediction) winning-prediction) ERR_INVALID_PREDICTION)
+      
+      (let
+        (
+          (winnings (/ (* (get stake prediction) total-stake) winning-stake))
+          (fee (/ (* winnings (var-get fee-percentage)) u100))
+          (payout (- winnings fee))
+        )
+        
+        ;; Transfer payout and fee
+        (try! (as-contract (stx-transfer? payout (as-contract tx-sender) tx-sender)))
+        (try! (as-contract (stx-transfer? fee (as-contract tx-sender) CONTRACT_OWNER)))
+        
+        ;; Mark as claimed
+        (map-set user-predictions { market-id: market-id, user: tx-sender }
+          (merge prediction { claimed: true })
+        )
+        
+        (ok payout)
+      )
+    )
+  )
+)
